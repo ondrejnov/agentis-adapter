@@ -13,7 +13,7 @@ from common.models import (
 from common.git_adapter import GitAdapterService
 from common.namespaces import dev_server_url_for_context, namespace_for_context
 from common.rpc.jsonrpc import AgentJsonRpcService
-from common.workflow.manager import WorkflowApprovalError
+from common.workflow.manager import WorkflowApprovalError, WorkflowBusyError
 from tests.support import RpcTestClient
 
 
@@ -79,6 +79,9 @@ class _StubWorkflowManager:
 
     def start_workflow(self, context: Any, worktree: str, prompt: str) -> dict[str, str]:
         return {"action": "workflow_start", "status": "applied"}
+
+    def interrupt(self, context: Any) -> bool:
+        return False
 
     def approve(
         self,
@@ -456,6 +459,59 @@ def test_add_message_rejects_mismatched_context_run_id():
     assert response.json()["error"]["code"] == -32602
 
 
+def _add_message_with_manager(tmp_path: Path, manager: Any) -> Any:
+    class FakeAdapter:
+        def create_worktree(self) -> dict[str, str]:
+            return {"action": "create_worktree", "status": "created", "working_dir": str(tmp_path)}
+
+    service = AgentJsonRpcService(
+        settings=make_settings(),
+        adapter_factory=cast(Any, lambda context: FakeAdapter()),
+        workflow_manager=cast(Any, manager),
+    )
+    params = make_start_params()
+    params.update(run_id=params["context"]["run_id"], message="Pokracuj")
+    return make_client(service).post(
+        "/api", json={"jsonrpc": "2.0", "id": 1, "method": "add_message", "params": params}
+    )
+
+
+def test_add_message_interrupts_running_workflow_before_start(tmp_path: Path):
+    calls: list[str] = []
+
+    class RecordingWorkflowManager(_StubWorkflowManager):
+        def interrupt(self, context: Any) -> bool:
+            calls.append("interrupt")
+            return True
+
+        def start_workflow(self, context: Any, worktree: str, prompt: str) -> dict[str, str]:
+            calls.append("start")
+            return super().start_workflow(context, worktree, prompt)
+
+    response = _add_message_with_manager(tmp_path, RecordingWorkflowManager())
+
+    assert response.status_code == 200
+    assert calls == ["interrupt", "start"]
+
+
+def test_add_message_returns_conflict_when_running_workflow_does_not_stop(tmp_path: Path):
+    started: list[str] = []
+
+    class StuckWorkflowManager(_StubWorkflowManager):
+        def interrupt(self, context: Any) -> bool:
+            raise WorkflowBusyError("Workflow for task task-1 did not stop in time")
+
+        def start_workflow(self, context: Any, worktree: str, prompt: str) -> dict[str, str]:
+            started.append(prompt)
+            return super().start_workflow(context, worktree, prompt)
+
+    response = _add_message_with_manager(tmp_path, StuckWorkflowManager())
+
+    assert response.json()["error"]["code"] == 409
+    assert "did not stop" in response.json()["error"]["message"]
+    assert started == []
+
+
 def test_start_accepts_extended_agent_execution_context_schema(tmp_path: Path):
     service = _workflow_service(tmp_path)
     client = make_client(service)
@@ -779,10 +835,14 @@ def test_start_rejects_path_inside_adapter_manifest():
     assert any(item["loc"] == ["context", "adapter", "manifest"] for item in payload["error"]["data"])
 
 
-EFFORT_SENTENCE = "For each agent in the dynamic workflow, choose a suitable model (opus, sonnet, or haiku) and set the corresponding effort."
+EFFORT_SENTENCE = (
+    "For each agent in the dynamic workflow, choose a suitable model (openai/gpt-6.3-astra, opus, sonnet, or haiku) "
+    "and set the corresponding effort. When an agent uses an OpenAI model, you must also pass adapter: 'opencode' to it, "
+    "e.g. `await agent('Navrhni řešení.', { model: 'openai/gpt-6.3-astra', adapter: 'opencode' })`."
+)
 
 
-def _captured_prompt(tmp_path: Path, method: str, ultracode: Any) -> str:
+def _captured_prompt(tmp_path: Path, method: str, ultracode: Any, sequential: bool = False) -> str:
     captured: dict[str, str] = {}
 
     class FakeAdapter:
@@ -802,6 +862,8 @@ def _captured_prompt(tmp_path: Path, method: str, ultracode: Any) -> str:
     params = make_start_params()
     if ultracode is not None:
         params["context"]["adapter"]["ultracode"] = ultracode
+    if sequential:
+        params["context"]["adapter"]["ultracode_sequential"] = True
     if method == "add_message":
         params.update(run_id=params["context"]["run_id"], message="Pokracuj")
     response = make_client(service).post("/api", json={"jsonrpc": "2.0", "id": "1", "method": method, "params": params})
@@ -832,6 +894,23 @@ def test_ultracode_off_leaves_prompt_untouched(tmp_path, method, ultracode):
     prompt = _captured_prompt(tmp_path, method, ultracode)
 
     assert "workflow" not in prompt.lower()
+
+
+@pytest.mark.parametrize("method", ["start", "add_message"])
+def test_ultracode_sequential_appends_sequential_sentence(tmp_path, method):
+    prompt = _captured_prompt(tmp_path, method, 5, sequential=True)
+
+    assert prompt.endswith(
+        "\n\nUse the dynamic ultracode workflow with at most 5 agents. This is an upper limit, not a target: use only as many agents as the task actually needs. "
+        f"Prefer run the workflow agents sequentially. {EFFORT_SENTENCE}"
+    )
+
+
+@pytest.mark.parametrize("method", ["start", "add_message"])
+def test_ultracode_sequential_without_ultracode_leaves_prompt_untouched(tmp_path, method):
+    prompt = _captured_prompt(tmp_path, method, None, sequential=True)
+
+    assert "ultracode" not in prompt
 
 
 @pytest.mark.parametrize("value", [-1, "abc", 1.5, ["5"]])

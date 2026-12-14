@@ -134,15 +134,19 @@ def build_parent_task_block(parent_task: Any | None) -> str | None:
     return "<parent_task_context>\n" + json.dumps(payload, ensure_ascii=False, indent=2) + "\n</parent_task_context>"
 
 
-_ULTRACODE_EFFORT_SENTENCE = "For each agent in the dynamic workflow, choose a suitable model (opus, sonnet, or haiku) and set the corresponding effort."
+_ULTRACODE_EFFORT_SENTENCE = "For each agent in the dynamic workflow, choose a suitable model (openai/gpt-6.3-astra, opus, sonnet, or haiku) and set the corresponding effort."
+_ULTRACODE_OPENAI_SENTENCE = "When an agent uses an OpenAI model, you must also pass adapter: 'opencode' to it, e.g. `await agent('Navrhni řešení.', { model: 'openai/gpt-6.3-astra', adapter: 'opencode' })`."
+_ULTRACODE_SEQUENTIAL_SENTENCE = "Prefer run the workflow agents sequentially."
 
 
-def build_ultracode_block(limit: int | str | None) -> str | None:
-    """UltraCode activation sentences: with an agent limit, without a count for ``unlimited``, always with the effort instruction; disabled = nothing."""
+def build_ultracode_block(limit: int | str | None, sequential: bool = False) -> str | None:
+    """UltraCode activation sentences: with an agent limit, without a count for ``unlimited``, optionally sequential, always with the effort and OpenAI adapter instructions; disabled = nothing."""
     if limit == "unlimited":
         activation = "Use the dynamic ultracode workflow."
     elif isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
         return None
     else:
         activation = f"Use the dynamic ultracode workflow with at most {limit} agents. This is an upper limit, not a target: use only as many agents as the task actually needs."
-    return f"{activation} {_ULTRACODE_EFFORT_SENTENCE}"
+    if sequential:
+        activation = f"{activation} {_ULTRACODE_SEQUENTIAL_SENTENCE}"
+    return f"{activation} {_ULTRACODE_EFFORT_SENTENCE} {_ULTRACODE_OPENAI_SENTENCE}"

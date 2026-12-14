@@ -122,7 +122,8 @@ class AgentJsonRpcService:
 
     @staticmethod
     def _prompt_with_ultracode(prompt: str, context: AgentExecutionContextPayload) -> str:
-        block = build_ultracode_block(context.adapter.ultracode if context.adapter is not None else None)
+        adapter = context.adapter
+        block = build_ultracode_block(adapter.ultracode, adapter.ultracode_sequential) if adapter is not None else None
         if not block:
             return prompt
         return f"{prompt}\n\n{block}" if prompt.strip() else block
@@ -299,6 +300,12 @@ class AgentJsonRpcService:
                 },
             )
         )
+        # Zpráva během běhu: zastavit aktuální workflow a pokračovat novým během nad stejnou session.
+        try:
+            self.workflow_manager.interrupt(context)
+        except WorkflowBusyError as exc:
+            get_status_registry().run_finished(run.run_id, "failed")
+            raise AgentJsonRpcException(409, str(exc)) from exc
         return self._start_workflow_run(run, context, params.message, message_attachments=params.attachments)
 
     def approve(self, params: ApproveParams) -> int | dict[str, Any]:

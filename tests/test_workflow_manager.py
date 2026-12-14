@@ -480,3 +480,27 @@ def test_bundled_workflows_never_pass_agent_flag() -> None:
     for path in root.glob("*.yaml"):
         text = path.read_text(encoding="utf-8")
         assert "--agent" not in text and "AGENTIS_AGENT" not in text, path.name
+
+
+def test_interrupt_stops_running_workflow_silently_and_frees_task(harness, monkeypatch) -> None:
+    monkeypatch.setenv("FAKE_ENGINE_SCENARIO", "block")
+    harness.manager.start_workflow(_context(), str(harness.worktree), "Ahoj")
+    run_dir = Path(harness.manager.run_result("task-1")["run_dir"])
+    _wait_for(lambda: (run_dir / "ready").exists())
+    events_before = len(_events(harness.calls))
+
+    assert harness.manager.interrupt(_context()) is True
+
+    # Přerušený běh nesmí do Agentisu poslat nic dalšího (run pokračuje se stejným run_id).
+    assert len(_events(harness.calls)) == events_before
+    assert _methods(harness.calls, "task.add_agent_comment") == []
+    assert harness.manager.run_result("task-1")["status"] == "aborted"
+
+    monkeypatch.setenv("FAKE_ENGINE_SCENARIO", "success")
+    harness.manager.start_workflow(_context(), str(harness.worktree), "Pokracuj")
+    assert harness.manager.wait_idle(timeout=10) is True
+    assert harness.manager.run_result("task-1")["status"] == "success"
+
+
+def test_interrupt_without_running_workflow_is_noop(harness) -> None:
+    assert harness.manager.interrupt(_context()) is False

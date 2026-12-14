@@ -88,6 +88,8 @@ class AdapterOptionsPayload(BaseModel):
     auto_merge: bool = False
     #: Limit agentů pro UltraCode dynamické workflow: kladné číslo, nebo ``"unlimited"``; ``None`` = UltraCode vypnut.
     ultracode: int | Literal["unlimited"] | None = None
+    #: UltraCode workflow pouští agenty postupně (jednoho po druhém) místo paralelně.
+    ultracode_sequential: bool = False
 
     @field_validator("ultracode", mode="before")
     @classmethod

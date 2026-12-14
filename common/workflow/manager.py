@@ -328,6 +328,28 @@ class WorkflowManager:
             "deleted": deleted,
         }
 
+    def interrupt(self, context: AgentExecutionContextPayload) -> bool:
+        """Zastaví běžící workflow tasku, aby `add_message` mohl pokračovat novým během (resume session).
+
+        Přerušený běh už nic nereportuje do Agentisu ani do status registry: run pokračuje se stejným
+        run_id, takže `step_failed` / `run_finished` ze zabitého enginu by ho mylně ukončily.
+        Vrací ``True``, pokud nějaký běh přerušil.
+        """
+
+        with self._lock:
+            run = self._runs.get(context.task_id)
+            if run is None or not run.active:
+                return False
+            run.report_to_agentis = False
+            run.abort_event.set()
+            run.status = "aborted"
+        self._abort_run(run)
+        if run.thread is not None:
+            run.thread.join(timeout=ABORT_WAIT_SECONDS)
+            if run.thread.is_alive():
+                raise WorkflowBusyError(f"Workflow for task {context.task_id} did not stop in time")
+        return True
+
     def active_count(self) -> int:
         """Počet workflow runů, jejichž thready stále běží (pro graceful shutdown)."""
         return len(self._active_threads())
