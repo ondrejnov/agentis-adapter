@@ -842,7 +842,7 @@ EFFORT_SENTENCE = (
 )
 
 
-def _captured_prompt(tmp_path: Path, method: str, ultracode: Any, sequential: bool = False) -> str:
+def _captured_prompt(tmp_path: Path, method: str, ultracode: Any, sequential: bool = False, models: str | None = None) -> str:
     captured: dict[str, str] = {}
 
     class FakeAdapter:
@@ -864,6 +864,8 @@ def _captured_prompt(tmp_path: Path, method: str, ultracode: Any, sequential: bo
         params["context"]["adapter"]["ultracode"] = ultracode
     if sequential:
         params["context"]["adapter"]["ultracode_sequential"] = True
+    if models is not None:
+        params["context"]["adapter"]["ultracode_models"] = models
     if method == "add_message":
         params.update(run_id=params["context"]["run_id"], message="Pokracuj")
     response = make_client(service).post("/api", json={"jsonrpc": "2.0", "id": "1", "method": method, "params": params})
@@ -911,6 +913,36 @@ def test_ultracode_sequential_without_ultracode_leaves_prompt_untouched(tmp_path
     prompt = _captured_prompt(tmp_path, method, None, sequential=True)
 
     assert "ultracode" not in prompt
+
+
+@pytest.mark.parametrize("method", ["start", "add_message"])
+def test_ultracode_claude_only_lists_claude_models_without_opencode(tmp_path, method):
+    prompt = _captured_prompt(tmp_path, method, 25, models="claude")
+
+    assert prompt.endswith(
+        "\n\nUse the dynamic ultracode workflow with at most 25 agents. This is an upper limit, not a target: use only as many agents as the task actually needs. "
+        "For each agent in the dynamic workflow, choose a suitable model (opus, sonnet, or haiku) and set the corresponding effort. Do not use OpenAI models."
+    )
+
+
+@pytest.mark.parametrize("method", ["start", "add_message"])
+def test_ultracode_astra_only_requires_astra_with_opencode(tmp_path, method):
+    prompt = _captured_prompt(tmp_path, method, "unlimited", models="astra")
+
+    assert prompt.endswith(
+        "\n\nUse the dynamic ultracode workflow. For each agent in the dynamic workflow, use the model openai/gpt-6.3-astra and set a suitable effort. "
+        "Do not use Claude models. When an agent uses an OpenAI model, you must also pass adapter: 'opencode' to it, "
+        "e.g. `await agent('Navrhni řešení.', { model: 'openai/gpt-6.3-astra', adapter: 'opencode' })`."
+    )
+
+
+def test_adapter_options_normalize_ultracode_models():
+    assert AdapterOptionsPayload().ultracode_models == ["claude", "astra"]
+    assert AdapterOptionsPayload(ultracode_models="").ultracode_models == ["claude", "astra"]
+    assert AdapterOptionsPayload(ultracode_models=" Astra ").ultracode_models == ["astra"]
+    assert AdapterOptionsPayload(ultracode_models=["claude"]).ultracode_models == ["claude"]
+    with pytest.raises(ValueError):
+        AdapterOptionsPayload(ultracode_models="gemini")
 
 
 @pytest.mark.parametrize("value", [-1, "abc", 1.5, ["5"]])

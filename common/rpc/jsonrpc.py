@@ -123,7 +123,7 @@ class AgentJsonRpcService:
     @staticmethod
     def _prompt_with_ultracode(prompt: str, context: AgentExecutionContextPayload) -> str:
         adapter = context.adapter
-        block = build_ultracode_block(adapter.ultracode, adapter.ultracode_sequential) if adapter is not None else None
+        block = build_ultracode_block(adapter.ultracode, adapter.ultracode_sequential, adapter.ultracode_models) if adapter is not None else None
         if not block:
             return prompt
         return f"{prompt}\n\n{block}" if prompt.strip() else block

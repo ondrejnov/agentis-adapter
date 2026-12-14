@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -134,13 +135,21 @@ def build_parent_task_block(parent_task: Any | None) -> str | None:
     return "<parent_task_context>\n" + json.dumps(payload, ensure_ascii=False, indent=2) + "\n</parent_task_context>"
 
 
-_ULTRACODE_EFFORT_SENTENCE = "For each agent in the dynamic workflow, choose a suitable model (openai/gpt-6.3-astra, opus, sonnet, or haiku) and set the corresponding effort."
+_ULTRACODE_MODEL_SENTENCES = {
+    ("claude", "astra"): "For each agent in the dynamic workflow, choose a suitable model (openai/gpt-6.3-astra, opus, sonnet, or haiku) and set the corresponding effort.",
+    ("claude",): "For each agent in the dynamic workflow, choose a suitable model (opus, sonnet, or haiku) and set the corresponding effort. Do not use OpenAI models.",
+    ("astra",): "For each agent in the dynamic workflow, use the model openai/gpt-6.3-astra and set a suitable effort. Do not use Claude models.",
+}
 _ULTRACODE_OPENAI_SENTENCE = "When an agent uses an OpenAI model, you must also pass adapter: 'opencode' to it, e.g. `await agent('Navrhni řešení.', { model: 'openai/gpt-6.3-astra', adapter: 'opencode' })`."
 _ULTRACODE_SEQUENTIAL_SENTENCE = "Prefer run the workflow agents sequentially."
 
 
-def build_ultracode_block(limit: int | str | None, sequential: bool = False) -> str | None:
-    """UltraCode activation sentences: with an agent limit, without a count for ``unlimited``, optionally sequential, always with the effort and OpenAI adapter instructions; disabled = nothing."""
+def build_ultracode_block(
+    limit: int | str | None,
+    sequential: bool = False,
+    models: Sequence[str] = ("claude", "astra"),
+) -> str | None:
+    """UltraCode activation sentences: with an agent limit, without a count for ``unlimited``, optionally sequential, then the model choice limited to ``models`` (OpenAI adapter instruction only when Astra is allowed); disabled = nothing."""
     if limit == "unlimited":
         activation = "Use the dynamic ultracode workflow."
     elif isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
@@ -149,4 +158,6 @@ def build_ultracode_block(limit: int | str | None, sequential: bool = False) -> 
         activation = f"Use the dynamic ultracode workflow with at most {limit} agents. This is an upper limit, not a target: use only as many agents as the task actually needs."
     if sequential:
         activation = f"{activation} {_ULTRACODE_SEQUENTIAL_SENTENCE}"
-    return f"{activation} {_ULTRACODE_EFFORT_SENTENCE} {_ULTRACODE_OPENAI_SENTENCE}"
+    key = tuple(model for model in ("claude", "astra") if model in models) or ("claude", "astra")
+    block = f"{activation} {_ULTRACODE_MODEL_SENTENCES[key]}"
+    return f"{block} {_ULTRACODE_OPENAI_SENTENCE}" if "astra" in key else block

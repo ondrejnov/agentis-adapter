@@ -90,6 +90,15 @@ class AdapterOptionsPayload(BaseModel):
     ultracode: int | Literal["unlimited"] | None = None
     #: UltraCode workflow pouští agenty postupně (jednoho po druhém) místo paralelně.
     ultracode_sequential: bool = False
+    #: Rodiny modelů, které smí agenti UltraCode workflow použít; Agentis posílá ``"claude,astra"``. Prázdné = všechny.
+    ultracode_models: list[Literal["claude", "astra"]] = ["claude", "astra"]
+
+    @field_validator("ultracode_models", mode="before")
+    @classmethod
+    def validate_ultracode_models(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            value = [item.strip().lower() for item in value.split(",") if item.strip()]
+        return value or ["claude", "astra"]
 
     @field_validator("ultracode", mode="before")
     @classmethod

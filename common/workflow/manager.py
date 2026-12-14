@@ -654,6 +654,8 @@ class WorkflowManager:
             env["AGENTIS_EFFORT"] = adapter.effort
         if adapter:
             env["AGENTIS_AUTO_MERGE"] = "true" if adapter.auto_merge else "false"
+        if adapter and adapter.ultracode is not None:
+            env["AGENTIS_ULTRACODE_MODELS"] = ",".join(adapter.ultracode_models)
         return env
 
     @staticmethod

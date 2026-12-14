@@ -475,6 +475,14 @@ def test_spec_env_sets_agentis_agent_when_selected(harness, tmp_path: Path) -> N
     assert env["AGENTIS_AGENT"] == "build"
 
 
+def test_spec_env_sets_ultracode_models_only_with_ultracode(harness, tmp_path: Path) -> None:
+    assert "AGENTIS_ULTRACODE_MODELS" not in harness.manager._spec_env(_context(), tmp_path / "run", {}, None)
+    context = _context(adapter={"runtime": "workflow", "ultracode": 25, "ultracode_models": "astra"})
+    assert harness.manager._spec_env(context, tmp_path / "run", {}, None)["AGENTIS_ULTRACODE_MODELS"] == "astra"
+    context = _context(adapter={"runtime": "workflow", "ultracode": "unlimited"})
+    assert harness.manager._spec_env(context, tmp_path / "run", {}, None)["AGENTIS_ULTRACODE_MODELS"] == "claude,astra"
+
+
 def test_bundled_workflows_never_pass_agent_flag() -> None:
     root = Path(__file__).resolve().parent.parent / "workflows"
     for path in root.glob("*.yaml"):
