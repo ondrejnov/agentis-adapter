@@ -86,6 +86,51 @@ def test_write_changes_diff_records_modified_and_created_files(monkeypatch, tmp_
     assert "+++ created.txt" in diff
 
 
+def test_write_changes_diff_frees_snapshots_but_keeps_undo_working(monkeypatch, tmp_path: Path):
+    worktree = tmp_path / "worktree"
+    (worktree / "dir").mkdir(parents=True)
+    (worktree / "changed.bin").write_bytes(b"\x00old")
+    (worktree / "dir" / "deleted.txt").write_text("deleted\n", encoding="utf-8")
+    (worktree / "same.txt").write_text("same\n", encoding="utf-8")
+    monkeypatch.setattr(source_snapshot, "SNAPSHOT_ROOT", tmp_path / "snapshots")
+    source_snapshot.snapshot_sources(worktree, "snap-1")
+
+    (worktree / "changed.bin").write_bytes(b"\x00new")
+    (worktree / "dir" / "deleted.txt").unlink()
+    (worktree / "dir").rmdir()
+    (worktree / "created.txt").write_text("created\n", encoding="utf-8")
+
+    result = source_snapshot.write_changes_diff(worktree, "snap-1")
+
+    assert result.status == "success"
+    assert not source_snapshot._snapshot_current_store_dir("snap-1").exists()
+    files_dir = Path(result.snapshot_dir) / "files"
+    kept = {path.relative_to(files_dir).as_posix() for path in files_dir.rglob("*") if path.is_file()}
+    assert kept == {"changed.bin", "dir/deleted.txt"}
+
+    (worktree / "same.txt").write_text("edited after run\n", encoding="utf-8")
+    assert source_snapshot.restore_source_snapshot(worktree, "snap-1").status == "success"
+
+    assert (worktree / "changed.bin").read_bytes() == b"\x00old"
+    assert (worktree / "dir" / "deleted.txt").read_text(encoding="utf-8") == "deleted\n"
+    assert (worktree / "same.txt").read_text(encoding="utf-8") == "edited after run\n"
+    assert not (worktree / "created.txt").exists()
+
+
+def test_failed_diff_removes_current_copy_and_keeps_full_snapshot(monkeypatch, tmp_path: Path):
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    (worktree / "same.txt").write_text("same\n", encoding="utf-8")
+    monkeypatch.setattr(source_snapshot, "SNAPSHOT_ROOT", tmp_path / "snapshots")
+    snapshot = source_snapshot.snapshot_sources(worktree, "snap-1")
+    monkeypatch.setattr(source_snapshot, "_resolve_diff_command", lambda: None)
+
+    assert source_snapshot.write_changes_diff(worktree, "snap-1").status == "failed"
+
+    assert not source_snapshot._snapshot_current_store_dir("snap-1").exists()
+    assert (Path(snapshot.snapshot_dir) / "files" / "same.txt").is_file()
+
+
 def test_write_changes_diff_skips_when_snapshot_is_missing(monkeypatch, tmp_path: Path):
     worktree = tmp_path / "worktree"
     worktree.mkdir()

@@ -106,27 +106,38 @@ def write_changes_diff(worktree: str | Path, snapshot_key: str) -> SourceSnapsho
     _remove_existing_changes_diff(worktree_path)
     work_snapshot.remove_tree(current_store_dir, ignore_errors=True)
     try:
-        current_dir = work_snapshot.create_snapshot(worktree_path, store=current_store_dir, name="current")
-    except Exception as exc:  # noqa: BLE001
-        return SourceSnapshotResult(status="failed", reason=str(exc), **result_base)
+        try:
+            current_dir = work_snapshot.create_snapshot(worktree_path, store=current_store_dir, name="current")
+        except Exception as exc:  # noqa: BLE001
+            return SourceSnapshotResult(status="failed", reason=str(exc), **result_base)
 
-    diff_command = _resolve_diff_command()
-    if diff_command is None:
-        reason = "diff not found in PATH (on Windows install Git for Windows, which ships usr\\bin\\diff.exe)"
-        return SourceSnapshotResult(status="failed", reason=reason, **result_base)
-    args = [diff_command, "-ruN"]
-    for pattern in _DIFF_EXCLUDES:
-        args.extend(["-x", pattern])
-    args.extend([str(snapshot_dir / "files"), str(current_dir / "files")])
+        diff_command = _resolve_diff_command()
+        if diff_command is None:
+            reason = "diff not found in PATH (on Windows install Git for Windows, which ships usr\\bin\\diff.exe)"
+            return SourceSnapshotResult(status="failed", reason=reason, **result_base)
+        args = [diff_command, "-ruN"]
+        for pattern in _DIFF_EXCLUDES:
+            args.extend(["-x", pattern])
+        args.extend([str(snapshot_dir / "files"), str(current_dir / "files")])
 
-    completed = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
-    if completed.returncode not in (0, 1):
-        reason = (completed.stderr or completed.stdout or "diff failed").strip()
-        return SourceSnapshotResult(status="failed", reason=reason, **result_base)
+        completed = subprocess.run(
+            args, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
+        )
+        if completed.returncode not in (0, 1):
+            reason = (completed.stderr or completed.stdout or "diff failed").strip()
+            return SourceSnapshotResult(status="failed", reason=reason, **result_base)
 
-    diff_content = _normalize_changes_diff_paths(completed.stdout, snapshot_dir / "files", current_dir / "files")
-    diff_path.parent.mkdir(parents=True, exist_ok=True)
-    diff_path.write_text(diff_content, encoding="utf-8")
+        diff_content = _normalize_changes_diff_paths(completed.stdout, snapshot_dir / "files", current_dir / "files")
+        diff_path.parent.mkdir(parents=True, exist_ok=True)
+        diff_path.write_text(diff_content, encoding="utf-8")
+
+        # Diff je hotový: ze zdrojového snapshotu stačí nechat soubory, které run změnil (kvůli `undo`).
+        try:
+            work_snapshot.prune_unchanged_files(snapshot_dir, current_dir)
+        except Exception as exc:  # noqa: BLE001 - úklid nesmí zahodit hotový diff
+            sys.stderr.write(f"[source-snapshot] failed to prune snapshot {snapshot_dir}: {exc}\n")
+    finally:
+        work_snapshot.remove_tree(current_store_dir, ignore_errors=True)
     return SourceSnapshotResult(status="success", snapshot_dir=str(snapshot_dir), **_without_snapshot_dir(result_base))
 
 

@@ -15,6 +15,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import filecmp
 import hashlib
 import json
 import os
@@ -258,7 +259,8 @@ def restore_snapshot(
     By default this overwrites files present in the snapshot and leaves extra
     files in the target untouched. With delete=True it removes extra non-ignored
     files first, giving rsync --delete style behavior while preserving files
-    ignored by the target's .gitignore.
+    ignored by the target's .gitignore. Files dropped by prune_unchanged_files()
+    are left as they are in the target.
     """
 
     target_path = Path(target).expanduser().resolve()
@@ -293,6 +295,9 @@ def restore_snapshot(
             kind = str(entry["type"])
             source = files_dir / rel
             destination = target_path / rel
+
+            if entry.get("pruned"):
+                continue
 
             if kind == "dir":
                 _mkdir(destination, parents=True, exist_ok=True)
@@ -336,6 +341,39 @@ def restore_snapshot(
         _restore_metadata(target_path / str(entry["path"]), entry, follow_symlinks=False)
 
     return target_path
+
+
+def prune_unchanged_files(snapshot_dir: Path, current_dir: Path) -> None:
+    """Drop file contents from *snapshot_dir* that are identical in *current_dir*.
+
+    Pruned files stay in the manifest, so restore_snapshot(delete=True) still
+    knows they belong to the tree and does not delete them.
+    """
+
+    manifest = _read_manifest(snapshot_dir)
+    current_files = {
+        str(entry["path"]): entry
+        for entry in _manifest_entries(_read_manifest(current_dir))
+        if entry["type"] == "file"
+    }
+    pruned: list[Path] = []
+    for entry in _manifest_entries(manifest):
+        rel = str(entry["path"])
+        current = current_files.get(rel)
+        if entry["type"] != "file" or current is None or current["mode"] != entry["mode"]:
+            continue
+        source = snapshot_dir / SNAPSHOT_FILES_DIR / rel
+        target = current_dir / SNAPSHOT_FILES_DIR / rel
+        if filecmp.cmp(_filesystem_path(source), _filesystem_path(target), shallow=False):
+            entry["pruned"] = True
+            pruned.append(source)
+
+    # The manifest must be switched before deleting, otherwise an interrupted prune would break restore.
+    temp_manifest = snapshot_dir / f".{MANIFEST_NAME}.tmp"
+    _write_manifest(temp_manifest, manifest)
+    os.replace(_filesystem_path(temp_manifest), _filesystem_path(snapshot_dir / MANIFEST_NAME))
+    for path in pruned:
+        _remove_path(path)
 
 
 def resolve_snapshot(
